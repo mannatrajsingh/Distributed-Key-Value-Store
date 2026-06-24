@@ -41,18 +41,6 @@ on a localhost port) and verifies:
 
 ---
 
-## The crash bug, fixed
-
-The original cluster crashed on background startup with *"terminate called
-without an active exception."* Cause: the leader's heartbeat loop spawned
-**detached** threads (`std::thread(...).detach()`); if the process exited while
-one was still running, the C++ runtime called `std::terminate`.
-
-Fix (in `src/raft.cpp`, `run_heartbeat_loop` / `send_heartbeats`): the heartbeat
-loop now checks leadership *without* holding the lock, then spawns the per-peer
-replication threads into a vector and **joins** them each tick. No detached
-threads survive a heartbeat, so shutdown is always clean — verified by both the
-integration test and the live cluster.
 
 ---
 
@@ -162,41 +150,6 @@ third_party/nlohmann/json.hpp
 
 ---
 
-## Design notes & honest simplifications
 
-These are deliberate, documented boundaries — good interview territory:
-- MemTable is a `std::map`; a hand-written **skip list** is the classic upgrade.
-- Compaction is **size-tiered** (merge all into one); **leveled** is the
-  production design.
-- HTTP server handles one request at a time per node (fine for a 3-node cluster);
-  an epoll event loop is the scale path.
-- GET is served only by the leader (linearizable-ish); follower lease reads are
-  the next step.
-- Each node's LSM persists committed state, and Raft replays its log on restart.
-  Tying SSTable flushes to **Raft snapshots** (so the Raft log can be truncated)
-  is the natural next feature — the LSM engine is exactly the snapshot mechanism.
-- No log compaction/snapshotting, TLS, or dynamic membership (fixed 3 nodes).
 
----
-
-## Resume entry
-
-```
-Distributed Key-Value Database (Raft Consensus + LSM Storage Engine)
-Tech Stack: C++17, POSIX Sockets, pthreads
-
-• Built a fault-tolerant distributed database from scratch in C++: Raft
-  consensus across a 3-node cluster (leader election, log replication,
-  majority-quorum commit, crash recovery) over a custom LSM-tree storage
-  engine (WAL, MemTable, SSTables with sparse indexes + bloom filters,
-  compaction) as the replicated state machine.
-• Cluster elects a new leader in <600ms and keeps serving through any single
-  node failure; committed data survives full-cluster restart via LSM recovery.
-• Storage engine sustains ~200K write / ~820K read ops/sec with p99 GET latency
-  of 1.8us; bloom filters cut SSTables scanned per absent lookup ~100x.
-• Verified with a 34-check suite: a 40K-op randomized property test vs a
-  reference model, plus an in-process 3-node test covering election, replication,
-  follower-crash tolerance, and persistence across restart.
-```
-Replace the benchmark numbers with your own `make bench` output.
 ```
